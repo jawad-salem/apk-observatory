@@ -1,0 +1,79 @@
+{% extends "result.html" %}
+{% block title %}Privacy review{% endblock %}
+{% macro identifier(value) -%}
+  {%- for part in value.split('.') -%}
+    {{ part }}{% if not loop.last %}.<wbr>{% endif %}
+  {%- endfor -%}
+{%- endmacro %}
+{% macro references(title, items) %}
+  {% if items %}
+    <details><summary>{{ title }}</summary><ul class="signals">
+      {% for value in items %}<li>{{ value }}</li>{% endfor %}
+    </ul></details>
+  {% endif %}
+{% endmacro %}
+{% block evidence %}
+  <section class="panel">
+    <div class="privacy-head">
+      <h2>Privacy review</h2>
+      <span class="tag {{ 'flag' if report.privacy_level=='High sensitivity' else 'unknown' }}">{{ report.privacy_level }}</span>
+    </div>
+    <p class="muted">{{ report.summary }}</p>
+    {% if report.target_sdk or report.min_sdk %}
+      <p class="small muted">Minimum Android API {{ report.min_sdk or 'unknown' }} · Target API {{ report.target_sdk or 'unknown' }}</p>
+    {% endif %}
+    {% for finding in report.findings %}
+      <details class="finding">
+        <summary>
+          <span class="finding-title">
+            {{ finding.title }}
+            <span class="finding-meta">
+              {{ finding.evidence }}
+              <span class="tag {{ 'flag' if finding.sensitivity=='High' else 'unknown' }}">{{ finding.sensitivity }}</span>
+            </span>
+          </span>
+        </summary>
+        <div class="finding-body">
+          <p>{{ finding.explanation }}</p>
+          <ul class="signals">
+            {% for permission in finding.permissions %}
+              <li>{{ identifier(permission.name) }}{% if permission.scope %}<span class="scope">{{ permission.scope }}</span>{% endif %}</li>
+            {% endfor %}
+            {% for api in finding.apis %}<li>{{ identifier(api) }}()</li>{% endfor %}
+          </ul>
+          {% for note in finding.notes %}<p class="small muted">{{ note }}</p>{% endfor %}
+          <p class="advice"><strong>Review</strong> · {{ finding.recommendation }}</p>
+        </div>
+      </details>
+    {% else %}
+      <p>No sensitive permissions or API references matched the current rules.</p>
+    {% endfor %}
+  </section>
+  <section class="panel privacy-extra">
+    <h2>Additional context</h2>
+    <details>
+      <summary>Analytics, advertising and reporting SDKs</summary>
+      {% if report.sdk_findings %}
+        <p class="muted">Class names indicate bundled SDKs. The scan cannot tell whether they were initialized or sent events.</p>
+        <dl class="facts">
+          {% for sdk in report.sdk_findings %}<div><dt>{{ sdk.purpose }}</dt><dd>{{ sdk.name }}</dd></div>{% endfor %}
+        </dl>
+      {% else %}
+        <p>No specific SDK signatures matched these categories in the stored evidence.</p>
+      {% endif %}
+    </details>
+    <details>
+      <summary>Network references</summary>
+      <p>{{ report.network.description }}</p>
+      {{ references('URL origins',report.network.origins) }}
+      {{ references('Domains',report.network.domains) }}
+      {{ references('IP addresses',report.network.ip_addresses) }}
+    </details>
+    {% if report.limitations %}
+      <details>
+        <summary>Coverage limits</summary>
+        <ul>{% for note in report.limitations %}<li>{{ note }}</li>{% endfor %}</ul>
+      </details>
+    {% endif %}
+  </section>
+{% endblock %}

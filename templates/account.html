@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Create account' if register else 'Sign in' }}{% endblock %}
+{% block content %}
+  <div class="auth-layout">
+    <aside class="splash">
+      {% include "orbit.html" %}
+      <h2>Look inside an APK.</h2>
+      <p>Check for botnet patterns, inspect what an app requests and compare releases. Files stay on this server.</p>
+    </aside>
+  <section class="account panel">
+    <p class="eyebrow">APK Observatory</p>
+    <h1>{{ 'Create an account' if register else 'Sign in' }}</h1>
+    <p class="muted">{{ "Set up a private scan history." if register else "Open your analysis workspace." }}</p>
+    <form method="post" class="stack">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>
+        Username<input name="username"
+                       autocomplete="username"
+                       maxlength="80"
+                       required
+                       value="{{ request.form.get('username', '') }}">
+      </label>
+      {% if register %}
+        <label>
+          Email (optional)<input type="email"
+                                 autocomplete="email"
+                                 name="email"
+                                 maxlength="120"
+                                 value="{{ request.form.get('email', '') }}">
+        </label>
+      {% endif %}
+      <label>Password<input type="password"
+                            name="password"
+                            autocomplete="{{ 'new-password' if register else 'current-password' }}"
+                            {% if register %}minlength="8"{% endif %}
+                            required>
+      </label>
+      {% if register %}
+        <label>
+          Confirm password<input type="password"
+                                 name="confirm_password"
+                                 autocomplete="new-password"
+                                 required>
+        </label>
+      {% else %}
+        <label class="inline">
+          <input type="checkbox" name="remember">
+          Keep me signed in
+        </label>
+      {% endif %}
+      <button class="primary">{{ 'Create account' if register else 'Sign in' }}</button>
+    </form>
+    <p>
+      <a href="{{ url_for('auth.login' if register else 'auth.register') }}">{{ 'Sign in to an existing account' if register else 'Create an account' }}</a>
+    </p>
+  </section></div>
+{% endblock %}

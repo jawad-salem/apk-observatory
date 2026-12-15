@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Android botnet screening{% endblock %}
+{% macro home(page) %}{{ url_for("workspace.index", q=term or none, base=base.id if base else none, page=page) }}{% endmacro %}
+{% block content %}
+  {% if base %}
+    <p class="eyebrow">Compare scans</p>
+    <h1>Choose a second APK</h1>
+    <div class="panel-head panel"><span>Comparing against <b>{{ base.filename }}</b></span>
+      <a href="{{ url_for('workspace.index') }}">Cancel</a></div>
+  {% else %}
+    <div class="intro">
+      <div><p class="eyebrow">Android security</p><h1>Scan an APK</h1>
+        <p class="muted">Check for botnet patterns without installing the app.</p></div>
+    </div>
+    <form class="intake panel" data-limit="{{ config.MAX_APK_BYTES }}" action="{{ url_for('workspace.upload') }}" method="post" enctype="multipart/form-data" id="upload">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="view" value="analysis">
+      <div class="drop" id="drop">
+        {% include "orbit.html" %}
+        <div class="picker">
+          <label for="apk" id="prompt">Drop APK files here</label>
+          <p class="muted small" id="file-help">Up to {{ config.MAX_APK_BYTES // 1048576 }} MiB each · Local analysis</p>
+          <input id="apk" name="apk" type="file" accept=".apk" required aria-describedby="file-help">
+          <div class="actions"><button type="button" id="browse" hidden>Choose files</button>
+            <button class="primary" id="submit">Analyze APK</button></div>
+        </div>
+      </div>
+      <ol id="queue" hidden></ol><div role="status" id="progress"></div>
+    </form>
+  {% endif %}
+  <section class="history">
+    <div class="panel-head">
+      <h2>Recent scans</h2>
+      <div class="actions">
+        <form class="search" method="get">
+          {% if base %}<input type="hidden" name="base" value="{{ base.id }}">{% endif %}
+          <input type="search" name="q" value="{{ term }}" maxlength="160" aria-label="Search scans" placeholder="File, package or SHA-256">
+          <button aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button>
+        </form>
+        {% if term %}<a href="{{ url_for('workspace.index',base=base.id if base else none) }}">Reset</a>{% endif %}
+        {% if scans.items and not base %}<a class="button" href="{{ url_for('workspace.download_csv') }}">Export CSV</a>{% endif %}
+      </div>
+    </div>
+    <div class="panel ledger">
+      <ul class="scan-list">
+        {% for item in scans.items %}
+          <li>
+            <div class="file"><span class="file-icon" aria-hidden="true">APK</span><div>
+              <a href="{{ url_for('workspace.analysis',id=item.id) }}">{{ item.filename }}</a>
+              <time class="muted small" datetime="{{ item.created_at.isoformat() }}Z">{{ item.created_at.strftime("%d %b %Y · %H:%M UTC") }}</time>
+            </div></div>
+            <span class="tag {{ 'flag' if item.prediction_value==1 else 'unknown' if item.prediction_value is none }}">{{ item.label }}</span>
+            <a class="compare" href="{{ url_for('workspace.compare',base=base.id,target=item.id) if base else url_for('workspace.index',base=item.id) }}">{{ 'Compare now' if base else 'Compare' }} <span aria-hidden="true">→</span></a>
+          </li>
+        {% else %}
+          <li class="empty">{{ 'No scans match this search.' if term else 'Scan another APK to compare releases.' if base else 'Your saved reports will appear here.' }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% if scans.pages > 1 %}
+      <nav class="pager">
+        {% if scans.has_prev %}<a href="{{ home(scans.prev_num) }}">Previous</a>{% endif %}
+        Page {{ scans.page }} of {{ scans.pages }}
+        {% if scans.has_next %}<a href="{{ home(scans.next_num) }}">Next</a>{% endif %}
+      </nav>
+    {% endif %}
+    {% if scans.items and not term and not base %}
+      <details class="clear"><summary>Clear history</summary>
+        <p>This permanently deletes all your saved reports.</p>
+        <form action="{{ url_for('workspace.clear') }}" method="post">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="view" value="workspace">
+          <button class="danger">Delete my analysis records</button>
+        </form>
+      </details>
+    {% endif %}
+  </section>
+{% endblock %}

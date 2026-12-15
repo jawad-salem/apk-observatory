@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{% block title %}Workspace{% endblock %} · APK Observatory</title>
+    <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+    <script defer src="{{ url_for('static',filename='index.js') }}"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <div class="header-inner">
+        <a class="brand" href="{{ url_for('workspace.index') }}">
+          {% include "mark.html" %} APK Observatory</a>
+        <div class="header-actions">
+          {% if current_user.is_authenticated %}
+            <span class="username">{{ current_user.username }}</span>
+          {% endif %}
+          <button class="plain" type="button" id="theme" hidden>Theme</button>
+          {% if current_user.is_authenticated %}
+            <form action="{{ url_for('auth.logout') }}" method="post">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="plain">Sign out</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      {% for category,message in get_flashed_messages(with_categories=true) %}
+        <p class="notice" role="status">{{ message }}</p>
+      {% endfor %}
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>

@@ -1,0 +1,97 @@
+{% extends "result.html" %}
+{% block title %}Scan result{% endblock %}
+{% macro list_evidence(label, items) %}
+  <details>
+    <summary>{{ label }}{% if label=='Requested permissions' and items %} ({{ items|length }}){% endif %}</summary>
+    <ul class="signals">
+      {% for item in items or [] %}
+        <li>{{ item }}</li>
+      {% else %}
+        <li>{{ 'No permission requests were found in the manifest.' if label=='Requested permissions' and scan.manifest else 'None recorded.' }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+{% endmacro %}
+{% block evidence %}
+  {% if scan.assessment and 'reasons' in scan.assessment %}
+    <section class="panel reasons">
+      <h2>What influenced the result?</h2>
+      {% if scan.assessment.reasons %}
+        <p class="muted">These features most strongly supported the result when checked individually.</p>
+        <ul class="signals">
+          {% for reason in scan.assessment.reasons %}
+            <li><strong>{{ reason.description }}</strong><br><span class="muted">{{ reason.name }}</span></li>
+          {% endfor %}
+        </ul>
+      {% elif scan.prediction_value is none %}
+        <p>The original scan found no matching model inputs.</p>
+      {% else %}
+        <p>The result comes from the overall pattern. No single observed feature independently supported this verdict.</p>
+      {% endif %}
+      {% if f.review_findings or f.inspection_notes %}
+        <h3>Separate review findings</h3>
+        <ul>{% for note in f.review_findings + f.inspection_notes %}<li>{{ note }}</li>{% endfor %}</ul>
+      {% endif %}
+    </section>
+  {% endif %}
+  <section class="panel">
+    <h2>App details</h2>
+    <dl class="facts app-summary">
+      {% for key,label in [('app_name','Name'),('package_name','Package'),('version_name','Version')] %}
+        {% if f.app_info.get(key) %}
+          <div><dt>{{ label }}</dt><dd>{{ f.app_info[key] }}</dd></div>
+        {% endif %}
+      {% endfor %}
+    </dl>
+    {% if f.archive_integrity %}
+      <p class="integrity">{{ f.archive_integrity }} · Signature {{ f.certificate.verification|lower }}</p>
+    {% endif %}
+    {{ list_evidence('Requested permissions', f.get('permissions')) }}
+    {% if scan.assessment %}
+      {{ list_evidence('API calls', scan.assessment.api_references) }}
+    {% endif %}
+    {{ list_evidence('API references for privacy review', privacy_apis) }}
+    {% if 'framework_calls' in f %}
+      {{ list_evidence('Framework API calls', f.framework_calls) }}
+      <details><summary>Network references</summary>
+        <p class="muted">Embedded text only. The scanner never contacts these addresses. URL paths and credentials are omitted.</p>
+        {{ list_evidence('URL origins', f.url_origins) }}
+        {{ list_evidence('Domains', f.domains) }}
+        {{ list_evidence('IP addresses', f.ip_addresses) }}
+      </details>
+      {{ list_evidence('SDK signatures', f.sdks) }}
+      {{ list_evidence('Native libraries', f.native_libraries) }}
+    {% endif %}
+    <details>
+      <summary>Package information</summary>
+      <dl class="facts">
+        {% for key,value in f.app_info.items() if key not in ['app_name','package_name','version_name'] %}
+          <div><dt>{{ key.replace('_', ' ').capitalize() }}</dt><dd>{{ value or 'Unavailable' }}</dd></div>
+        {% endfor %}
+        <div><dt>Classifier</dt><dd>{{ scan.model_name }}</dd></div>
+        <div><dt>File size</dt><dd>{{ '{:,}'.format(scan.file_size) }} bytes</dd></div>
+        <div><dt>SHA-256</dt><dd class="mono">{{ scan.sha256 or 'Unavailable' }}</dd></div>
+        <div><dt>Analyzed</dt><dd>{{ scan.created_at.strftime("%d %b %Y · %H:%M UTC") }}</dd></div>
+      </dl>
+    </details>
+    <details>
+      <summary>Signing certificate</summary>
+      <dl class="facts">
+        {% for key,value in f.certificate.items() %}
+          <div>
+            <dt>{{ key.replace('_', ' ').capitalize() }}</dt>
+            <dd>{{ (value|join(", ") if value is sequence and value is not string else value) or 'Unavailable' }}</dd>
+          </div>
+        {% else %}
+          <div><dt>Certificate</dt><dd>Unavailable</dd></div>
+        {% endfor %}
+      </dl>
+    </details>
+    <details>
+      <summary>Components and hardware</summary>
+      {% for key,label in [('activities','Activities'),('services','Services'),('receivers','Receivers'),('providers','Providers'),('intents','Intent actions'),('hardware','Hardware features')] %}
+        {{ list_evidence(label, f.get(key)) }}
+      {% endfor %}
+    </details>
+  </section>
+{% endblock %}

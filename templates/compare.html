@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Compare scans{% endblock %}
+{% block content %}
+  <div class="panel-head">
+    <a href="{{ url_for('workspace.index') }}">← All scans</a>
+    <a class="button" href="{{ url_for('workspace.compare',base=right.id,target=left.id) }}">Swap order</a>
+  </div>
+  <h1>Compare scans</h1>
+  <div class="pair">
+    {% for scan in [left,right] %}
+      <section class="panel">
+        <p class="eyebrow">{{ 'Baseline' if loop.first else 'Selected release' }}</p>
+        <h2><a href="{{ url_for('workspace.analysis',id=scan.id) }}">{{ scan.filename }}</a></h2>
+        <p>{{ scan.features.app_info.get('package_name') or 'Unknown package' }} · {{ scan.features.app_info.get('version_name') or 'Version unavailable' }}</p>
+        <span class="tag {{ 'flag' if scan.prediction_value==1 else 'unknown' if scan.prediction_value is none }}">{{ scan.label }}</span>
+      </section>
+    {% endfor %}
+  </div>
+  {% if not changes.same_package %}<p class="notice">The package names differ or are unavailable. These may be separate apps.</p>{% endif %}
+  {% if left.model_name!=right.model_name %}<p class="notice">These verdicts came from different classifiers.</p>{% endif %}
+  <p>{{ changes.signing }}</p>
+  {% if left.features.get('inspection_notes') or right.features.get('inspection_notes') %}
+    <p class="muted small">At least one scan has coverage notes. This view compares only the recorded evidence.</p>
+  {% endif %}
+  <section class="panel">
+    <h2>Changes from the baseline</h2>
+    {% for group in changes.groups if not group.missing %}
+      <details {% if loop.first %}open{% endif %}><summary>{{ group.label }} · +{{ group.added|length }} / −{{ group.removed|length }}</summary>
+        <div class="pair">
+          {% for label,items in [('Added',group.added),('Removed',group.removed)] %}
+            <div><h3>{{ label }}</h3><ul class="signals">
+              {% for item in items %}<li>{{ item }}</li>{% else %}<li>None</li>{% endfor %}
+            </ul></div>
+          {% endfor %}
+        </div>
+      </details>
+    {% else %}<p>No differences in the fields both scans recorded.</p>{% endfor %}
+    {% set missing=changes.groups|selectattr("missing")|map(attribute="label")|list %}
+    {% if missing %}<p class="muted small">Unavailable for comparison · {{ missing|join(", ") }}</p>{% endif %}
+  </section>
+{% endblock %}

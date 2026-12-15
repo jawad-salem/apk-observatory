@@ -1,0 +1,22 @@
+{% extends "result.html" %}
+{% block title %}Android manifest{% endblock %}
+{% block evidence %}
+  <section class="panel">
+    <div class="panel-head">
+      <h2>AndroidManifest.xml</h2>
+      {% if scan.manifest %}
+        <div>
+        <button class="button" type="button" id="copy-manifest" hidden>Copy XML</button>
+        <a class="button"
+           href="{{ url_for('workspace.manifest_download',id=scan.id) }}">Download XML</a>
+        </div>
+      {% endif %}
+    </div>
+    {% if scan.manifest %}
+      <p id="copy-status" role="status"></p>
+      <pre tabindex="0"><code id="manifest-xml">{{ scan.manifest }}</code></pre>
+    {% else %}
+      <p>Upload this APK again to extract its manifest.</p>
+    {% endif %}
+  </section>
+{% endblock %}
