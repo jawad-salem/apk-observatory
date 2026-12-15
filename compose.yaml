@@ -1,0 +1,11 @@
+services:
+  observatory:
+    build: .
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - reports:/app/instance
+    init: true
+    stop_grace_period: 245s
+volumes:
+  reports: {}
