@@ -241,9 +241,29 @@ class QueueTest(unittest.TestCase):
         review = self.client.get("/api/privacy_score?id=1").json["privacy_analysis"]
         self.assertEqual({item["id"] for item in review["findings"]}, {"send_sms", "camera"})
         self.assertTrue(any("predates" in note for note in review["limitations"]))
+        self.assertIn(
+            b"Caller details and bytecode coverage were unavailable",
+            self.client.get("/explore?id=1").data,
+        )
         self.assertTrue(self.client.get("/api/generate_pdf?id=1").data.startswith(b"%PDF"))
         with self.app.app_context():
             self.assertEqual(db.session.get(Scan, 1).features["permissions"], [])
+
+    def test_partial_report_requires_a_complete_scan_for_a_verdict(self):
+        sample = io.BytesIO(self.sample)
+        with ZipFile(sample, "a") as archive:
+            archive.writestr("classes2.dex", b"unreadable")
+        done = self.result(self.submit(raw=sample.getvalue()))
+        self.assertEqual(done["state"], "done")
+        self.assertIn(b"Only part of the bytecode", self.client.get("/analysis?id=1").data)
+        self.assertIn(b"unreadable", self.client.get("/explore?id=1").data)
+        self.assertTrue(
+            self.client.get("/api/privacy_score?id=1").json["privacy_analysis"]["coverage"][
+                "incomplete"
+            ]
+        )
+        self.assertEqual(self.client.get("/api/predict?id=1").json[0]["Prediction"], "Inconclusive")
+        self.assertTrue(self.client.get("/api/generate_pdf?id=1").data.startswith(b"%PDF"))
 
     def test_failure_releases_slot_and_cleanup(self):
         self.queue.capacity = 1

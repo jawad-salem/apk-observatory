@@ -6,14 +6,14 @@ import json
 import logging
 import sys
 from pathlib import Path
-from zipfile import ZipFile
 
 from androguard.core.apk import APK
-from androguard.core.dex import DEX
+from androguard.core.dex import DEX, EncodedMethod
 from loguru import logger
-from lxml import etree
 
 from apk_evidence import Observations, manifest_fields, review_findings
+from code_review import CodeReview
+from packages import COMPONENTS, Package, PackageError, parts
 from privacy_engine import PRIVACY_CALLS
 
 logger.disable("androguard")
@@ -30,44 +30,99 @@ def signature(method):
     return method.get_class_name(), method.get_name(), method.get_descriptor()
 
 
-def scan_dex(dex, calls, signatures, vocabulary):
-    """Resolve method IDs within one DEX. Only invoke instructions count as calls."""
-    targets = set()
-    for method in dex.get_encoded_methods():
-        for instruction in method.get_instructions():
-            opcode = instruction.get_op_value()
-            if opcode in METHOD_OPS:
-                targets.add(instruction.get_ref_kind())
-            elif opcode in (0xFA, 0xFB):
-                # Androguard 4.1.3 exposes the polymorphic method index only as BBBB.
-                targets.add(instruction.BBBB)
+def scan_dex(dex, calls, signatures, vocabulary, review=None):
+    """Resolve used method IDs once per DEX and retain only selected caller evidence."""
     methods = dex.get_methods()
-    for index in targets:
-        target = methods[index]
-        owner, method, proto = signature(target)
-        key = f"{owner}->{method}{proto}".replace(" ", "")
-        if vocabulary is None or key in vocabulary:
-            signatures.add(key)
-        if owner.startswith(FRAMEWORKS) or owner in PRIVACY_OWNERS:
-            calls.add((owner, method, proto))
+    resolved = {}
+    indicators = {}
+    for method in dex.get_encoded_methods():
+        try:
+            instructions = list(method.get_instructions())
+            caller = method.get_class_name()[1:].rstrip(";").replace("/", ".") if review else None
+            component = review and caller in review.components
+            interests = []
+            result_calls = []
+            for offset, instruction in enumerate(instructions):
+                opcode = instruction.get_op_value()
+                if opcode in METHOD_OPS:
+                    index = instruction.get_ref_kind()
+                elif opcode in (0xFA, 0xFB):
+                    index = instruction.BBBB
+                else:
+                    continue
+                if index not in resolved:
+                    owner, name, proto = signature(methods[index])
+                    proto = proto.replace(" ", "")
+                    key = f"{owner}->{name}{proto}"
+                    if vocabulary is None or key in vocabulary:
+                        signatures.add(key)
+                    if owner.startswith(FRAMEWORKS) or owner in PRIVACY_OWNERS:
+                        calls.add((owner, name, proto))
+                    api = owner[1:].rstrip(";").replace("/", ".") + "." + name
+                    if review and (key in review.signatures or api in review.methods):
+                        indicators[index] = api
+                    resolved[index] = (api, proto)
+                if component:
+                    review.connect(caller, methods[index].get_class_name())
+                if index in indicators:
+                    review.indicator(method, indicators[index])
+                if (
+                    review
+                    and opcode in (0x70, 0x71, 0x76, 0x77)
+                    and offset + 1 < len(instructions)
+                    and instructions[offset + 1].get_op_value() == 0x0C
+                ):
+                    api, proto = resolved[index]
+                    if not api.startswith(("java.", "android.", "javax.")):
+                        result_calls.append((offset + 1, api + proto))
+                if review and resolved[index][0] in PRIVACY_CALLS:
+                    interests.append((offset + 1, resolved[index][0]))
+            if review:
+                code = method.get_code() if isinstance(method, EncodedMethod) else None
+                review.links.summarize(method, code, instructions, resolved, result_calls)
+                for start, api in interests:
+                    review.record(method, api, instructions, start, resolved)
+                review.current["methods"] += 1
+        except (IndexError, ValueError, KeyError, OverflowError):
+            if not review:
+                raise
+            review.current["skipped"] += 1
+        finally:
+            # The parser caches decoded instructions. They are never read again.
+            if isinstance(method, EncodedMethod) and method.get_code() is not None:
+                method.get_code().get_bc().set_instructions(None)
 
 
-def code_features(apk, vocabulary=None, observations=None):
+def code_features(apk, vocabulary=None, observations=None, review=None, dex_names=None):
     calls = set()
     signatures = set()
-    for raw in apk.get_all_dex():
+
+    def inspect(raw):
         dex = DEX(raw, using_api=apk.get_target_sdk_version())
         if observations is not None:
+            before = observations.total
             observations.dex(dex)
-        scan_dex(
-            dex,
-            calls,
-            signatures,
-            vocabulary,
-        )
-        # Drop Androguard's cyclic structures before loading another DEX.
-        del dex, raw
-        gc.collect()
+            if review:
+                review.current["classes"] = observations.total - before
+        scan_dex(dex, calls, signatures, vocabulary, review)
+
+    if review is None:
+        for raw in apk.get_all_dex():
+            inspect(raw)
+    else:
+        for name in dex_names:
+            review.begin(name)
+            try:
+                inspect(apk.get_file(name))
+                review.current["status"] = "partial" if review.current["skipped"] else "read"
+            except MemoryError:
+                raise
+            except Exception:
+                # A broken secondary DEX must not discard other files or produce
+                # a misleading clean verdict. Keep diagnostics out of the report.
+                logging.getLogger(__name__).warning("Incomplete DEX analysis", exc_info=True)
+            finally:
+                gc.collect()
 
     signals = set()
     invoked = set()
@@ -100,67 +155,120 @@ def certificate_info(apk):
 
 
 def extract(path, vocabulary=None):
-    with ZipFile(path) as archive:
-        entries = archive.infolist()
-        if len(entries) > 50000 or sum(item.file_size for item in entries) > 1536 * 1024**2:
-            raise ValueError("Archive exceeds the analysis limit")
-        names = archive.namelist()
-        if len(set(names)) != len(names) or any(e.flag_bits & 1 for e in entries):
-            raise ValueError("Unsupported ZIP entries")
-        if names.count("AndroidManifest.xml") != 1:
-            raise ValueError("A single Android manifest is required")
-        if archive.testzip() is not None:
-            raise ValueError("CRC mismatch")
-        observations = Observations(names)
-    apk = APK(str(path))
-    root = apk.get_android_manifest_xml()
-    if not apk.is_valid_APK() or root is None or not apk.get_package():
-        raise ValueError("Invalid Android manifest")
-    try:
-        certificate = certificate_info(apk)
-    except Exception:
-        logging.getLogger(__name__).exception("Certificate metadata unavailable")
-        certificate = {"status": "Certificate metadata unavailable"}
-    info = {
-        "app_name": apk.get_app_name(),
-        "package_name": apk.get_package(),
-        "main_activity": apk.get_main_activity(),
-        "target_sdk": apk.get_effective_target_sdk_version(),
-        "min_sdk": apk.get_min_sdk_version(),
-        "max_sdk": apk.get_max_sdk_version(),
-        "version_name": apk.get_androidversion_name(),
-        "version_code": apk.get_androidversion_code(),
-    }
-    api_calls, invoked, signatures = code_features(apk, vocabulary, observations)
-    fields = manifest_fields(root)
+    path = Path(path)
+    package = Package()
+    modules = []
+    observations = Observations([])
+    review = None
+    calls, invoked, signatures = set(), set(), set()
+    for kind, part in parts(path, APK):
+        cert = {}
+        if part.apk is not None:
+            try:
+                cert = certificate_info(part.apk)
+            except Exception:
+                logging.getLogger(__name__).exception("Certificate metadata unavailable")
+                if kind != "APK":
+                    raise PackageError("Could not compare split signing metadata.") from None
+                cert = {"status": "Certificate metadata unavailable"}
+        package.add(kind, part, cert)
+        if review is None:
+            review = CodeReview(package.identity[0], [])
+            if isinstance(vocabulary, dict) and "signatures" in vocabulary:
+                review.signatures = set(vocabulary["signatures"])
+                review.methods = set(vocabulary["methods"])
+                vocabulary = review.signatures
+        review.module = "" if kind == "APK" else part.split + "/"
+        review.components.update(
+            {name: group for group in set(COMPONENTS.values()) for name in package.fields[group]}
+        )
+        inventory = Observations(part.files)
+        observations.embedded |= inventory.embedded
+        review.add_libraries(inventory.libraries)
+        observations.libraries.extend(review.module + name for name in inventory.libraries)
+        observations.module_sdks.clear()
+        api, names, sigs = code_features(part, vocabulary, observations, review, part.dex_files())
+        modules.append(
+            {
+                "name": part.split,
+                "libraries": sorted(observations.module_sdks),
+                "native": inventory.libraries[:200],
+                "permissions": manifest_fields(part.root)["permissions"],
+            }
+        )
+        calls.update(api)
+        invoked.update(names)
+        signatures.update(sigs)
+        del part
+    manifest, fields = package.finish(kind)
+    invoked = sorted(invoked)
+    evidence = review.finish()
+    for record in package.records:
+        record["libraries"] = sorted(review.component_links.get(record["name"], ()))
     inputs = {
         "declared": fields["permissions"],
         "intents": fields["intents"],
         "invoked_methods": invoked,
-        "invoked_signatures": signatures,
+        "invoked_signatures": sorted(signatures),
     }
     features = {
         **observations.finish(invoked),
+        **evidence,
         "review_findings": review_findings(inputs),
         "archive_integrity": "ZIP checksums passed",
         "framework_calls": invoked,
-        "app_info": info,
+        "app_info": package.info,
+        "package_format": kind,
+        "modules": sorted(package.modules),
+        "module_inventory": sorted(modules, key=lambda m: m["name"]),
+        "components": package.records,
         **fields,
-        "api_calls": api_calls,
-        "activities": sorted(apk.get_activities()),
-        "services": sorted(apk.get_services()),
-        "receivers": sorted(apk.get_receivers()),
-        "providers": sorted(apk.get_providers()),
-        "certificate": certificate,
+        "api_calls": sorted(calls),
+        "certificate": package.base_cert,
     }
+    if kind != "APK":
+        features["inspection_notes"].append(
+            "This report combines the supplied modules. Installed configurations can differ. Package-set signing was not verified."
+        )
+    if (
+        kind != "AAB"
+        and len(package.modules) == 1
+        and package.modules["base"].get(
+            "{http://schemas.android.com/apk/res/android}isSplitRequired"
+        )
+        == "true"
+    ):
+        features["coverage"]["incomplete"] = True
+        features["inspection_notes"].append(
+            "This base requires additional splits. Select the split APKs together."
+        )
+    if features["coverage"]["incomplete"]:
+        inputs["incomplete"] = True
+        if features["coverage"]["read"] < features["coverage"]["total"]:
+            features["inspection_notes"].append(
+                "Some DEX code could not be read. The classifier withheld its verdict."
+            )
+    if features["coverage"]["truncated"]:
+        features["inspection_notes"].append(
+            "The report shows a limited selection of call sites or data paths."
+        )
+    if observations.libraries:
+        features["inspection_notes"].append(
+            "Native libraries were inventoried. Their instructions were not analyzed."
+        )
     return {
         "features": features,
         "inputs": inputs,
-        "manifest": etree.tostring(root, pretty_print=True, encoding="unicode"),
+        "manifest": manifest,
     }
 
 
 if __name__ == "__main__":
     # Only return signatures used by the active model across the worker boundary.
-    allowed = set(json.load(sys.stdin.buffer)) if "--vocabulary" in sys.argv[3:] else None
-    Path(sys.argv[2]).write_text(json.dumps(extract(Path(sys.argv[1]), allowed)), encoding="utf-8")
+    allowed = json.load(sys.stdin.buffer) if "--vocabulary" in sys.argv[3:] else None
+    try:
+        report = extract(Path(sys.argv[1]), allowed)
+    except PackageError as exc:
+        Path(sys.argv[2]).write_text(json.dumps({"error": str(exc)}), encoding="utf-8")
+        sys.exit(2)
+    Path(sys.argv[2]).write_text(json.dumps(report), encoding="utf-8")

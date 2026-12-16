@@ -4,9 +4,9 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from apk_evidence import ANDROID_NAME, REQUEST_TAGS
+from apk_evidence import ANDROID_NAME, REQUEST_TAGS, manifest_patterns
 
-VERSION = "privacy-evidence-v1"
+VERSION = "privacy-evidence-v2"
 PREFIX = "android.permission."
 
 
@@ -288,6 +288,7 @@ RULES = (
 
 PRIVACY_CALLS = frozenset(api for rule in RULES for api in rule.calls)
 SDK_PURPOSES = {
+    "ACRA": "Crash reporting",
     "Firebase Analytics": "Analytics",
     "Facebook App Events": "Analytics",
     "Google Mobile Ads": "Advertising",
@@ -353,7 +354,8 @@ def declaration_windows(xml):
     except etree.XMLSyntaxError:
         return {}
     windows = {}
-    for element in root:
+    nodes = root.findall("module/manifest/*") if root.tag == "package-set" else root
+    for element in nodes:
         if element.tag not in REQUEST_TAGS:
             continue
         name = element.get(ANDROID_NAME, element.get("name", "")).strip()
@@ -435,6 +437,71 @@ def privacy_calls(features):
     ) & PRIVACY_CALLS
 
 
+def behavior_patterns(features, findings, declared):
+    """Group observable facts. Only recorded register paths connect two calls."""
+    patterns = list(manifest_patterns(declared, set(features.get("intents") or [])))
+    for finding in findings:
+        title = finding["title"]
+        permissions = [p["name"] for p in finding["permissions"] if p["applicable"]]
+        if finding["evidence"] == "Permission + API":
+            text = "A permission request and a code reference cover the same category."
+            if finding["id"] == "location" and PREFIX + "ACCESS_BACKGROUND_LOCATION" in permissions:
+                text = "Location calls appear alongside a background location request. When they run is unknown."
+            patterns.append(
+                {"title": title, "description": text, "evidence": permissions + finding["apis"]}
+            )
+        sdk_calls = {}
+        for site in finding["call_sites"]:
+            if site["kind"] == "sdk" and site["origin"] in SDK_PURPOSES:
+                sdk_calls.setdefault(site["origin"], set()).add(site["api"])
+        for name, apis in sorted(sdk_calls.items()):
+            purpose = SDK_PURPOSES[name].lower()
+            patterns.append(
+                {
+                    "title": f"{title} · {name}",
+                    "description": f"The {name} {purpose} library references these APIs. The library may be inactive.",
+                    "evidence": sorted(apis),
+                }
+            )
+        for flow in finding["flows"]:
+            patterns.append(
+                {
+                    "path": True,
+                    "title": title + " · " + flow["use"],
+                    "description": "A returned value reaches a call argument through helper methods."
+                    if flow.get("via")
+                    else "A returned value reaches a call argument within one method.",
+                    "evidence": [
+                        flow["api"],
+                        flow["class_name"] + "." + flow["method"],
+                        *flow.get("via", []),
+                        flow["destination"],
+                    ],
+                }
+            )
+    return patterns
+
+
+def link_evidence(finding, rule, features):
+    calls = set(finding["apis"])
+    sites = [s for s in features.get("call_sites", []) if s["api"] in calls]
+    flows = [s for s in features.get("flows", []) if s["api"] in calls]
+    origins = {s["origin"] for s in sites + flows}
+    if calls - {s["api"] for s in sites}:
+        origins.add("Caller unavailable")
+    finding.update(call_sites=sites, flows=flows, origins=sorted(origins), review_permission=False)
+    coverage = features.get("coverage", {})
+    if finding["evidence"] == "Permission only":
+        if not rule.calls:
+            note = "The scanner has no category-specific API rule for this permission."
+        elif not coverage.get("read") or coverage.get("incomplete"):
+            note = "Code coverage is limited. The need for this permission remains unknown."
+        else:
+            note = "No matching call was found in the inspected code. Review whether the app still needs this permission. Indirect or native use may be missed."
+            finding["review_permission"] = True
+        finding["notes"].append(note)
+
+
 def assess_privacy(features, manifest=None, *, older_scan=False):
     info = features.get("app_info") or {}
     target = api_level(info.get("target_sdk"))
@@ -485,6 +552,7 @@ def assess_privacy(features, manifest=None, *, older_scan=False):
                 "notes": list(qualifications(rule, permissions, methods_used, target)),
             }
         )
+        link_evidence(findings[-1], rule, features)
     order = {"High": 0, "Moderate": 1, "Context": 2}
     findings.sort(
         key=lambda f: (order[f["sensitivity"]], f["evidence"] != "Permission + API", f["title"])
@@ -540,6 +608,9 @@ def assess_privacy(features, manifest=None, *, older_scan=False):
         "min_sdk": minimum,
         "findings": findings,
         "sdk_findings": sdks,
+        "patterns": behavior_patterns(features, findings, declared),
+        "coverage": features.get("coverage"),
+        "flow_scope": "Paths follow object values through up to four direct or static helper calls. Branches, dynamic dispatch, native code and runtime transfers can remain unobserved.",
         "network": network,
         "limitations": limitations,
         "risk_features_found": len(matched),

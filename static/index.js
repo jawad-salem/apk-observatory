@@ -38,7 +38,14 @@ if (upload) {
   const status = upload.querySelector('#progress');
   const queue = upload.querySelector('#queue');
   const prompt = document.querySelector('#prompt');
+  const split = document.querySelector('#split-mode');
+  const choice = document.querySelector('#split-choice');
+  choice.hidden = true;
   let files = [];
+  function labelSubmit() {
+    submit.textContent = split.checked ? 'Analyze split app' : files.length > 1 ? 'Analyze ' + files.length + ' packages' : 'Analyze package';
+  }
+  split.addEventListener('change', labelSubmit);
   let busy = false;
   browse.hidden = false;
   submit.hidden = true;
@@ -53,8 +60,10 @@ if (upload) {
     status.textContent = '';
     queue.hidden = submit.hidden = !files.length;
     browse.textContent = files.length ? 'Change files' : 'Choose files';
-    submit.textContent = files.length > 1 ? 'Analyze ' + files.length + ' APKs' : 'Analyze APK';
-    prompt.textContent = files.length ? 'Ready to scan' : 'Drop APK files here';
+    choice.hidden = files.length < 2 || !files.every(file => /\.apk$/i.test(file.name));
+    split.checked = false;
+    labelSubmit();
+    prompt.textContent = files.length ? 'Ready to scan' : 'Drop Android packages here';
     for (const file of files) {
       const row = document.createElement('li');
       const title = document.createElement('b');
@@ -80,7 +89,10 @@ if (upload) {
   function send(file, state, retry = true) {
     return new Promise((resolve,reject) => {
       const body = new FormData();
-      body.append('apk', file);
+      if (Array.isArray(file)) {
+        for (const part of file) body.append('apk',part);
+        body.append('group','splits');
+      } else body.append('apk', file);
       body.append('view','queue');
       const xhr = new XMLHttpRequest();
       xhr.open('POST',upload.action);
@@ -102,8 +114,9 @@ if (upload) {
     });
   }
   async function scan(file, state) {
-    if (!/\.apk$/i.test(file.name)) throw new Error('Choose an APK file.');
-    if (file.size > Number(upload.dataset.limit)) throw new Error('File too large.');
+    const parts = Array.isArray(file) ? file : [file];
+    if (!parts.every(p => /\.(apks?|xapk|apkm|aab)$/i.test(p.name))) throw new Error('Choose an Android package.');
+    if (parts.reduce((n,p) => n+p.size,0) > Number(upload.dataset.limit)) throw new Error('Package exceeds the size limit.');
     const url = await send(file,state);
     while (true) {
       const response = await fetch(url,{cache:'no-store'});
@@ -124,6 +137,13 @@ if (upload) {
   upload.addEventListener('submit', async event => {
     event.preventDefault();
     if (busy || !files.length) return;
+    if (split.checked) {
+      files = [files];
+      const row = queue.firstElementChild;
+      row.querySelector('b').textContent = 'Split app · ' + files[0].length + ' APKs';
+      queue.replaceChildren(row);
+      choice.hidden = true;
+    }
     busy = browse.disabled = input.disabled = submit.disabled = true;
     let done = 0;
     prompt.textContent = 'Analyzing packages';

@@ -159,3 +159,37 @@ pre { padding:14px; max-height:65vh; overflow:auto }
   .finding-meta { justify-content:space-between }
   .finding-body { padding-left:10px }
 }
+
+#evidence-map { position:relative; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); column-gap:clamp(52px,22%,230px); margin:22px 0 16px; padding:20px; border:1px solid var(--line); border-radius:14px; background:radial-gradient(var(--line) 1px,transparent 1px) 0 0/15px 15px,var(--bg) }
+#evidence-map svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+#evidence-map path { stroke:var(--accent); stroke-width:2; fill:none; opacity:.7 }
+#evidence-map .quiet { color:var(--muted) }
+#evidence-map path.quiet { opacity:.12 }
+.nodes { display:flex; flex-direction:column; justify-content:center; position:relative; gap:9px }
+.nodes .eyebrow { margin:0 }
+.map-node { text-align:left; min-height:44px; justify-content:flex-start; box-shadow:0 2px 4px #09293408 }
+.map-node:hover { border-color:var(--accent) }
+.map-node[aria-pressed=true] { background:var(--tint); color:var(--accent); border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+#map-evidence { margin-top:24px }
+#map-evidence article { border-top:1px solid var(--line); padding-bottom:10px; scroll-margin-top:16px }
+.map-row { margin:14px 0; padding-left:14px; border-left:3px solid var(--line) }
+.map-row details { border-top:0; padding:0; margin-top:7px }
+.map-row details[open]>summary { margin-bottom:7px }
+.map-row .mono { margin-top:4px }
+.path { background:var(--tint); padding:10px; border-radius:8px; margin:8px 0 }
+@media(max-width:600px) {
+  #evidence-map { padding:12px 8px; column-gap:17% }
+  .map-node { padding:7px; font-size:.81rem }
+  .tabs { gap:12px }
+  .tabs a { font-size:.87rem }
+}
+
+#split-choice { margin:12px; font-size:.94rem; cursor:pointer }
+#split-mode { margin-right:6px; vertical-align:middle }
+.view-toggle { display:inline-flex; margin-top:19px; padding:4px; border:1px solid var(--line); border-radius:12px; background:var(--paper) }
+.view-toggle a { color:var(--muted); border-radius:8px; font-size:.88rem; padding:7px 13px }
+.view-toggle a[aria-current] { background:var(--tint); color:var(--accent) }
+.relation-list { max-height:385px; overflow:auto; margin:10px 0 }
+.relation-list .signals { margin-top:6px }
+#map-filter { margin-top:7px }
+#model-apis { scroll-margin-top:20px }

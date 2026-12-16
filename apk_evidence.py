@@ -27,6 +27,13 @@ def manifest_fields(root):
 
 
 SDK_NAMES = {
+    "Lorg/acra/": "ACRA",
+    "Landroidx/": "AndroidX",
+    "Lcom/google/android/material/": "Material Components",
+    "Lcom/google/mlkit/": "ML Kit",
+    "Lorg/apache/cordova/": "Apache Cordova",
+    "Lcom/squareup/picasso/": "Picasso",
+    "Lcom/google/zxing/": "ZXing",
     "Lcom/google/firebase/": "Firebase",
     "Lcom/google/firebase/analytics/": "Firebase Analytics",
     "Lcom/google/firebase/crashlytics/": "Firebase Crashlytics",
@@ -111,6 +118,7 @@ class Observations:
             for p in filenames
         )
         self.sdks = set()
+        self.module_sdks = set()
         self.domains = set()
         self.ips = set()
         self.urls = set()
@@ -169,6 +177,7 @@ class Observations:
             for prefix, label in SDK_NAMES.items():
                 if descriptor.startswith(prefix):
                     self.sdks.add(label)
+                    self.module_sdks.add(label)
         for literal in dex.get_strings():
             self.string(literal)
 
@@ -204,31 +213,38 @@ class Observations:
         }
 
 
-def review_findings(inputs):
-    permissions = {
-        p.removeprefix("android.permission.")
-        for p in inputs["declared"]
-        if p.startswith("android.permission.")
-    }
-    intents = set(inputs["intents"])
-    calls = inputs["invoked_methods"]
-    notes = []
-    if (
-        "RECEIVE_BOOT_COMPLETED" in permissions
-        and "android.intent.action.BOOT_COMPLETED" in intents
+def manifest_patterns(declared, intents):
+    """Pair actual permission and action declarations without assuming execution."""
+    for permission, action, title, detail in (
+        (
+            "RECEIVE_BOOT_COMPLETED",
+            "android.intent.action.BOOT_COMPLETED",
+            "Startup",
+            "The app requests startup access and declares a boot broadcast action.",
+        ),
+        (
+            "RECEIVE_SMS",
+            "android.provider.Telephony.SMS_RECEIVED",
+            "Incoming messages",
+            "The manifest pairs SMS reception with an incoming message action.",
+        ),
     ):
-        notes.append(
-            "The app requests startup access and declares a receiver action for device boot."
-        )
-    if "RECEIVE_SMS" in permissions and "android.provider.Telephony.SMS_RECEIVED" in intents:
-        notes.append("The app requests SMS access and listens for incoming message broadcasts.")
-    if "SEND_SMS" in permissions and any(
+        name = "android.permission." + permission
+        if name in declared and action in intents:
+            yield {"title": title, "description": detail, "evidence": [name, action]}
+
+
+def review_findings(inputs):
+    permissions = set(inputs["declared"])
+    calls = inputs["invoked_methods"]
+    notes = [item["description"] for item in manifest_patterns(permissions, set(inputs["intents"]))]
+    if "android.permission.SEND_SMS" in permissions and any(
         c.startswith("android.telephony.SmsManager.send") for c in calls
     ):
         notes.append(
             "The app requests permission to send SMS and references message sending methods."
         )
-    if "READ_PHONE_STATE" in permissions and any(
+    if "android.permission.READ_PHONE_STATE" in permissions and any(
         c
         in {
             "android.telephony.TelephonyManager.getDeviceId",

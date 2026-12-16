@@ -25,7 +25,7 @@ def login():
             # Only return to a named workspace page with an optional query.
             if (
                 destination.partition("?")[0]
-                in {"/", "/analysis", "/predict", "/privacy_score", "/view_manifest"}
+                in {"/", "/analysis", "/predict", "/privacy_score", "/explore", "/view_manifest"}
                 and destination.isprintable()
             ):
                 return redirect(destination)

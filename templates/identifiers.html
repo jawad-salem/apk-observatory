@@ -1,0 +1,5 @@
+{% macro identifier(value) -%}
+  {%- for part in value.split('.') -%}
+    {{ part }}{% if not loop.last %}.<wbr>{% endif %}
+  {%- endfor -%}
+{%- endmacro %}

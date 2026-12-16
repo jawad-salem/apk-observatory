@@ -20,17 +20,24 @@
         <p class="muted">These features most strongly supported the result when checked individually.</p>
         <ul class="signals">
           {% for reason in scan.assessment.reasons %}
-            <li><strong>{{ reason.description }}</strong><br><span class="muted">{{ reason.name }}</span></li>
+            <li><strong>{{ reason.description }}</strong><br><span class="muted">{{ reason.name }}</span>
+              {% if reason.origins %}<br><a class="small" href="{{ url_for('workspace.explore',id=scan.id,view='architecture') }}#model-apis">Observed callers · {{ reason.origins|join(", ") }}</a>{% endif %}
+            </li>
           {% endfor %}
         </ul>
+      {% elif f.coverage and f.coverage.incomplete and f.coverage.read < f.coverage.total %}
+        <p>Only part of the bytecode was readable. The classifier needs a complete scan.</p>
+      {% elif f.coverage and f.coverage.incomplete %}
+        <p>Upload the complete app to include its missing modules.</p>
       {% elif scan.prediction_value is none %}
         <p>The original scan found no matching model inputs.</p>
       {% else %}
         <p>The result comes from the overall pattern. No single observed feature independently supported this verdict.</p>
       {% endif %}
+      {% if scan.assessment.context and scan.prediction_value is not none %}<p class="muted">{{ scan.assessment.context }}</p>{% endif %}
       {% if f.review_findings or f.inspection_notes %}
         <h3>Separate review findings</h3>
-        <ul>{% for note in f.review_findings + f.inspection_notes %}<li>{{ note }}</li>{% endfor %}</ul>
+        <ul>{% for note in (f.review_findings or []) + (f.inspection_notes or []) %}<li>{{ note }}</li>{% endfor %}</ul>
       {% endif %}
     </section>
   {% endif %}
@@ -43,8 +50,17 @@
         {% endif %}
       {% endfor %}
     </dl>
+    {% if f.package_format %}
+      <p class="small"><strong>{{ f.package_format }}</strong> · {{ f.modules|length }} {{ 'module' if f.modules|length==1 else 'modules' }} · <a href="{{ url_for('workspace.explore',id=scan.id,view='architecture') }}">View app architecture</a></p>
+    {% endif %}
     {% if f.archive_integrity %}
       <p class="integrity">{{ f.archive_integrity }} · Signature {{ f.certificate.verification|lower }}</p>
+    {% endif %}
+    {% if f.coverage %}
+      <p class="small muted">
+        {% if f.coverage.total %}{{ f.coverage.read }} of {{ f.coverage.total }} DEX files read in full{% else %}Manifest only{% endif %}
+        · <a href="{{ url_for('workspace.explore',id=scan.id) }}#coverage">Analysis coverage</a>
+      </p>
     {% endif %}
     {{ list_evidence('Requested permissions', f.get('permissions')) }}
     {% if scan.assessment %}

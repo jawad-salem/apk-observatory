@@ -10,7 +10,7 @@ from analyzer import ROOT, create_app
 from analyzer.model import BotnetModel
 from database import Scan, db
 from privacy_engine import PRIVACY_CALLS, VERSION, assess_privacy
-from tests.fixtures import sample_apk
+from tests.fixtures import archive, sample_apk
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -102,6 +102,7 @@ class WorkspaceTest(unittest.TestCase):
         for path in (
             "/analysis",
             "/predict",
+            "/explore",
             "/privacy_score",
             "/view_manifest",
             "/api/privacy_score",
@@ -123,6 +124,7 @@ class WorkspaceTest(unittest.TestCase):
         for path in (
             "/analysis",
             "/predict",
+            "/explore",
             "/api/privacy_score",
             "/api/generate_pdf",
             "/download_manifest",
@@ -137,6 +139,41 @@ class WorkspaceTest(unittest.TestCase):
             data={"username": "researcher", "password": "test-pass", "_csrf": self.token("/login")},
         )
         self.assertEqual(self.client.get("/api/statistics").json["total_analyzed"], 2)
+        self.assertEqual(list(Path(self.temp.name).iterdir()), [])
+
+    def test_grouped_and_relabelled_packages(self):
+        token = self.account("modules")
+        parts = {"base.apk": sample_apk(), "feature.apk": sample_apk("feature")}
+
+        def upload_set(group):
+            return self.client.post(
+                "/upload",
+                data={
+                    "apk": [(io.BytesIO(data), name) for name, data in parts.items()],
+                    "group": group,
+                    "_csrf": token,
+                },
+            )
+
+        self.assertEqual(upload_set("").status_code, 400)
+        grouped = upload_set("splits")
+        self.assertEqual(grouped.status_code, 200)
+        self.assertEqual(grouped.json["features"]["modules"], ["base", "feature"])
+        self.assertEqual(upload_set("splits").json["id"], grouped.json["id"])
+        data = archive(parts)
+        for extension in ("apkm", "xapk"):
+            report = self.upload(data, token, "test." + extension).json
+            self.assertEqual(report["features"]["package_format"], extension.upper())
+            self.assertIn(
+                extension.upper().encode(),
+                self.client.get(f"/download_manifest?id={report['id']}").data,
+            )
+            self.assertEqual(
+                self.client.get(f"/explore?view=architecture&id={report['id']}").status_code, 200
+            )
+        invalid = self.upload(archive({"part.apk": parts["feature.apk"]}), token, "missing.apks")
+        self.assertEqual(invalid.status_code, 422)
+        self.assertIn("base APK", invalid.json["error"])
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])
 
     def test_validation_and_size_limit(self):

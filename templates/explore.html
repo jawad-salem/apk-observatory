@@ -1,0 +1,109 @@
+{% extends "result.html" %}
+{% from "identifiers.html" import identifier %}
+{% block title %}Explore evidence{% endblock %}
+{% block evidence %}
+  <nav class="view-toggle" aria-label="Explore views">
+    <a href="{{ url_for('workspace.explore',id=scan.id) }}" {% if not architecture %}aria-current="page"{% endif %}>Privacy map</a>
+    <a href="{{ url_for('workspace.explore',id=scan.id,view='architecture') }}" {% if architecture %}aria-current="page"{% endif %}>App architecture</a>
+  </nav>
+  {% if architecture %}
+    {% include "architecture.html" %}
+  {% else %}
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Privacy map</h2>
+      {% if origins %}<button id="show-map" class="plain" hidden>Show all</button>{% endif %}
+    </div>
+    {% if origins %}
+      <p class="muted">Choose a source or data type to inspect the evidence. Lines connect declarations and API references to their categories.</p>
+      {% with source_title="Source", target_title="Data type", topics=report.findings %}{% include "map.html" %}{% endwith %}
+      <p class="muted small">Caller labels use package names. Renamed classes and bundled libraries can obscure who wrote the code.</p>
+      <div id="map-evidence">
+        <p class="eyebrow" id="map-selection" aria-live="polite">All evidence</p>
+        {% for finding in report.findings %}
+          <article id="topic-{{ finding.id }}" data-detail="{{ finding.id }}">
+            <h3>{{ finding.title }}</h3>
+            <p class="small muted">{{ finding.explanation }}</p>
+            {% if finding.permissions %}
+              <div class="map-row" data-owner="Manifest">
+                <strong>Manifest</strong>
+                {% for permission in finding.permissions %}
+                  <div class="mono">{{ permission.name }}{% if permission.scope %} · {{ permission.scope }}{% endif %}</div>
+                {% endfor %}
+              </div>
+            {% endif %}
+            {% for name in finding.origins %}
+              <div class="map-row" data-owner="{{ name }}">
+                <strong>{{ name }}</strong>
+                {% for flow in finding.flows if flow.origin==name %}
+                  <p class="path"><strong>{{ flow.use }}</strong> · {{ flow.api }} → {% for hop in flow.via %}{{ hop.split("(")[0] }} → {% endfor %}{{ flow.destination }}</p>
+                  <div class="mono">{{ flow.class_name }}.{{ flow.method }} · {{ flow.dex }}</div>
+                {% endfor %}
+                {% for api in finding.apis %}
+                  {% set sites = finding.call_sites|selectattr('api','equalto',api)|list %}
+                  {% set matches = sites|selectattr('origin','equalto',name)|list %}
+                  {% if matches %}
+                    <details {% if matches|length < 4 %}open{% endif %}>
+                      <summary class="mono">{{ identifier(api) }}()</summary>
+                      <ul class="signals">
+                        {% for site in matches %}
+                          <li>{{ site.class_name }}.<wbr>{{ site.method.split('(')[0] }}()<br><span class="muted">{{ site.dex }}{% if site.component %} · {{ site.component|capitalize }}{% endif %}</span>
+                            <details><summary>Method signature</summary>{{ site.method }}</details>
+                          </li>
+                        {% endfor %}
+                      </ul>
+                    </details>
+                  {% elif name=="Caller unavailable" and not sites %}
+                    <div class="mono">{{ api }}()</div>
+                  {% endif %}
+                {% endfor %}
+              </div>
+            {% endfor %}
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p>No sensitive declarations or API references matched this scan.</p>
+    {% endif %}
+  </section>
+  {% if report.patterns %}
+    <section class="panel">
+      <h2>Behavioral observations</h2>
+      <p class="small muted">These combinations come from static evidence. The scan cannot confirm what ran.</p>
+      {% for pattern in report.patterns %}
+        <details><summary>{{ pattern.title }}</summary>
+          <p>{{ pattern.description }}</p>
+          <ul class="signals">{% for item in pattern.evidence %}<li>{{ item }}</li>{% endfor %}</ul>
+        </details>
+      {% endfor %}
+    </section>
+  {% endif %}
+  {% endif %}
+  <section class="panel" id="coverage">
+    <h2>Analysis coverage</h2>
+    {% set c=report.coverage %}
+    {% if c %}
+      {% if c.total %}
+        <p>{{ c.read }} of {{ c.total }} DEX files read in full · {{ '{:,}'.format(c.classes) }} classes · {{ '{:,}'.format(c.methods) }} methods inspected</p>
+        <details><summary>Bytecode files</summary>
+          <ul class="signals">
+            {% for row in c.dex_files %}
+              <li>{{ row.name }} · {{ row.status }} · {{ row.classes }} classes · {{ row.methods }} methods{% if row.skipped %} · {{ row.skipped }} skipped{% endif %}</li>
+            {% endfor %}
+          </ul>
+          {% if c.total>c.dex_files|length %}<p>Only the first {{ c.dex_files|length }} files are listed.</p>{% endif %}
+        </details>
+      {% endif %}
+      {% if c.native_abis %}
+        <details><summary>Native libraries by architecture</summary>
+          <dl class="facts">{% for abi,count in c.native_abis.items() %}<div><dt>{{ abi }}</dt><dd>{{ count }}</dd></div>{% endfor %}</dl>
+        </details>
+      {% endif %}
+      {% if c.total %}<p class="muted small">{{ report.flow_scope }}</p>{% endif %}
+    {% else %}
+      <p>Caller details and bytecode coverage were unavailable for this scan.</p>
+    {% endif %}
+    {% if report.limitations %}<ul>{% for note in report.limitations %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+  </section>
+  {% if origins %}<script defer src="{{ url_for('static',filename='explore.js') }}"></script>{% endif %}
+{% endblock %}

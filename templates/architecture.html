@@ -1,0 +1,46 @@
+<section class="panel">
+  <div class="panel-head">
+    <h2>App architecture</h2>
+    {% if origins %}<button id="show-map" class="plain" hidden>Show all</button>{% endif %}
+  </div>
+  {% if origins %}
+    <p class="muted">Select a component group or relationship. Package entries show what ships in each module. Component calls come from exact class matches.</p>
+    {% with source_title="Source",target_title="Relationship",topics=architecture.topics %}{% include "map.html" %}{% endwith %}
+    <label id="map-search" hidden>Filter evidence
+      <input id="map-filter" type="search" placeholder="Class, module, permission or library">
+    </label>
+    <div id="map-evidence">
+      <p class="eyebrow" id="map-selection" aria-live="polite">All evidence</p>
+      <p id="map-empty" hidden>No matching relationships.</p>
+      {% for topic in architecture.topics %}
+        <article id="topic-{{ topic.id }}" data-detail="{{ topic.id }}">
+          <h3>{{ topic.title }}</h3>
+          <div class="relation-list">
+            {% for row in topic.rows %}
+              <div class="map-row" data-owner="{{ row.owner }}">
+                <div class="small muted">{{ row.owner }}{% if row.module %} · {{ row.module }}{% endif %}</div>
+                <strong>{{ row.name }}</strong>
+                {% if row.evidence %}
+                  <ul class="signals">{% for value in row.evidence %}<li>{{ value }}</li>{% endfor %}</ul>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% elif scan.features.package_format %}
+    <p>No component or library relationships were recorded.</p>
+  {% else %}
+    <p>This scan predates the architecture view. Upload the package again to collect relationships.</p>
+  {% endif %}
+</section>
+<section class="panel" id="model-apis">
+  <h2>Classifier API callers</h2>
+  <p class="muted small">Caller labels come from package names. The classifier counts the same API evidence regardless of who called it.</p>
+  {% for api,rows in (scan.features.indicator_callers or {}).items() %}
+    <div class="map-row"><strong>{{ identifier(api) }}()</strong>
+      <p class="muted small">{{ rows|map(attribute='origin')|join(' · ') }}</p>
+    </div>
+  {% else %}<p>No caller details were recorded for classifier APIs.</p>{% endfor %}
+</section>

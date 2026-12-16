@@ -1,8 +1,11 @@
 *
 !requirements.txt
 !app.py
+!packages.py
+!aab_manifest.py
 !apk_evidence.py
 !core.py
+!code_review.py
 !database.py
 !pdf_generator.py
 !privacy_engine.py

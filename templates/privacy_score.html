@@ -1,10 +1,6 @@
 {% extends "result.html" %}
 {% block title %}Privacy review{% endblock %}
-{% macro identifier(value) -%}
-  {%- for part in value.split('.') -%}
-    {{ part }}{% if not loop.last %}.<wbr>{% endif %}
-  {%- endfor -%}
-{%- endmacro %}
+{% from "identifiers.html" import identifier %}
 {% macro references(title, items) %}
   {% if items %}
     <details><summary>{{ title }}</summary><ul class="signals">
@@ -41,6 +37,16 @@
             {% endfor %}
             {% for api in finding.apis %}<li>{{ identifier(api) }}()</li>{% endfor %}
           </ul>
+          {% if finding.origins %}
+            <p><strong>API callers</strong> · {{ finding.origins|join(", ") }}</p>
+            <a href="{{ url_for('workspace.explore',id=scan.id) }}#topic-{{ finding.id }}">Inspect code references →</a>
+          {% endif %}
+          {% if finding.flows %}
+            {% for flow in finding.flows %}
+              <p class="path"><strong>{{ flow.use }}</strong> · {{ flow.api }} → {% for hop in flow.via %}{{ hop.split('(')[0] }} → {% endfor %}{{ flow.destination }}</p>
+            {% endfor %}
+            <p class="small muted">{{ report.flow_scope }}</p>
+          {% endif %}
           {% for note in finding.notes %}<p class="small muted">{{ note }}</p>{% endfor %}
           <p class="advice"><strong>Review</strong> · {{ finding.recommendation }}</p>
         </div>

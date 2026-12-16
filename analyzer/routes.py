@@ -21,6 +21,7 @@ from pdf_generator import generate_pdf_report
 from privacy_engine import assess_privacy, privacy_calls
 
 from . import limiter
+from .architecture import diagram
 from .comparison import changes
 from .model import category
 
@@ -135,9 +136,12 @@ def job(key):
 @login_required
 @limiter.limit("10 per minute")
 def upload():
-    file = request.files.get("apk")
-    if file is None:
-        abort(400, description="Choose an APK file.")
+    files = request.files.getlist("apk")
+    if not files:
+        abort(400, description="Choose an Android package.")
+    if len(files) > 1 and request.form.get("group") != "splits":
+        abort(400, description="Choose one package or group related APKs as splits.")
+    file = files if request.form.get("group") == "splits" else files[0]
     key, future = current_app.extensions["scan_queue"].submit(file, current_user.id)
     if request.form.get("view") == "queue":
         return jsonify(status_url=url_for("workspace.job", key=key)), 202
@@ -152,7 +156,7 @@ def upload():
         apk_name=scan.filename,
         sha256=scan.sha256,
         analysis_url=location,
-        message="APK processed successfully",
+        message="Android package processed successfully",
         features=scan.report_features,
     )
 
@@ -196,6 +200,29 @@ def predict_api():
             }
             for scan in scans
         ]
+    )
+
+
+@bp.get("/explore")
+@login_required
+def explore():
+    scan = selected()
+    report = privacy(scan)
+    if request.args.get("view") == "architecture":
+        graph = diagram(scan.report_features)
+        return render_template(
+            "explore.html", scan=scan, report=report, architecture=graph, origins=graph["origins"]
+        )
+    origins = {}
+    for finding in report["findings"]:
+        for name in (["Manifest"] if finding["permissions"] else []) + finding["origins"]:
+            origins.setdefault(name, []).append(finding["id"])
+    order = {"Manifest": 0, "App namespace": 1, "Unattributed code": 3, "Caller unavailable": 4}
+    return render_template(
+        "explore.html",
+        scan=scan,
+        report=report,
+        origins=sorted(origins.items(), key=lambda item: (order.get(item[0], 2), item[0])),
     )
 
 

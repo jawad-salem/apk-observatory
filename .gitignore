@@ -22,3 +22,6 @@ androguard.db
 .vscode/
 .DS_Store
 Thumbs.db
+*.apks
+*.apkm
+*.xapk

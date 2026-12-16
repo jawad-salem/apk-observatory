@@ -3,7 +3,7 @@
 {% block evidence %}
   <section class="panel">
     <div class="panel-head">
-      <h2>AndroidManifest.xml</h2>
+      <h2>{{ "Module manifests" if scan.features.package_format and scan.features.package_format!="APK" else "AndroidManifest.xml" }}</h2>
       {% if scan.manifest %}
         <div>
         <button class="button" type="button" id="copy-manifest" hidden>Copy XML</button>

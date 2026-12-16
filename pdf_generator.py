@@ -112,10 +112,18 @@ def generate_pdf_report(apk_record, analysis_data, privacy_data):
     story.extend([verdict, Spacer(1, 8)])
     if apk_record.note:
         story.append(paragraph(apk_record.note))
+    if assessment and assessment.get("context"):
+        story.append(paragraph(assessment["context"]))
     if assessment and assessment.get("reasons"):
         section(
             "What influenced the result",
-            [(r["description"], r["name"]) for r in assessment["reasons"]],
+            [
+                (
+                    r["description"],
+                    r["name"] + (" (" + ", ".join(r["origins"]) + ")" if r.get("origins") else ""),
+                )
+                for r in assessment["reasons"]
+            ],
         )
     notes = analysis_data.get("review_findings", []) + analysis_data.get("inspection_notes", [])
     if notes:
@@ -127,6 +135,8 @@ def generate_pdf_report(apk_record, analysis_data, privacy_data):
         [
             ("Package", analysis_data["app_info"].get("package_name")),
             ("Version", analysis_data["app_info"].get("version_name")),
+            ("Format", analysis_data.get("package_format", "APK")),
+            ("Modules", ", ".join(analysis_data.get("modules", ["base"]))),
             ("Archive integrity", analysis_data.get("archive_integrity")),
             ("Signature", cert.get("verification")),
             ("SHA-256", info["sha256"]),
@@ -150,6 +160,27 @@ def generate_pdf_report(apk_record, analysis_data, privacy_data):
         ]
         or [("Metadata", "Unavailable")],
     )
+    coverage = analysis_data.get("coverage")
+    if coverage:
+        section(
+            "Analysis coverage",
+            [
+                (
+                    "DEX files",
+                    f"{coverage['read']} of {coverage['total']} read in full"
+                    if coverage["total"]
+                    else "Manifest only",
+                ),
+                ("Classes", coverage["classes"]),
+                ("Methods inspected", coverage["methods"]),
+                ("Methods skipped", coverage["skipped"]),
+                (
+                    "Native libraries",
+                    ", ".join(f"{abi} ({count})" for abi, count in coverage["native_abis"].items())
+                    or "None recorded",
+                ),
+            ],
+        )
     if privacy_data:
         story.extend([PageBreak(), paragraph("Privacy review", "Title")])
         story.append(paragraph(privacy_data["privacy_level"], "Heading2"))
@@ -164,9 +195,45 @@ def generate_pdf_report(apk_record, analysis_data, privacy_data):
                 scope = permission["scope"]
                 rows.append(("Permission", permission["name"] + (f" ({scope})" if scope else "")))
             rows.extend(("API reference", api + "()") for api in finding["apis"])
-            rows.extend(("Android limits", note) for note in finding["notes"])
+            if finding["origins"]:
+                rows.append(("Caller namespaces", ", ".join(finding["origins"])))
+            for site in finding["call_sites"][:5]:
+                rows.append(
+                    (
+                        site["origin"],
+                        f"{site['class_name']}.{site['method']} ({site['dex']}) calls {site['api']}",
+                    )
+                )
+            if len(finding["call_sites"]) > 5:
+                rows.append(("More callers", "See Explore for additional call sites."))
+            for flow in finding["flows"]:
+                rows.append(
+                    (
+                        flow["use"],
+                        " to ".join(
+                            [
+                                flow["api"],
+                                flow["class_name"] + "." + flow["method"],
+                                *flow.get("via", []),
+                                flow["destination"],
+                            ]
+                        ),
+                    )
+                )
+            if finding["flows"]:
+                rows.append(("Scope", privacy_data["flow_scope"]))
+            rows.extend(("Review note", note) for note in finding["notes"])
             rows.append(("Review", finding["recommendation"]))
             section(f"{finding['title']} ({finding['sensitivity']})", rows)
+        if privacy_data["patterns"]:
+            section(
+                "Behavioral observations",
+                [
+                    (item["title"], item["description"] + " " + ", ".join(item["evidence"]))
+                    for item in privacy_data["patterns"]
+                    if not item.get("path")
+                ],
+            )
         section(
             "SDK context", [(sdk["purpose"], sdk["name"]) for sdk in privacy_data["sdk_findings"]]
         )

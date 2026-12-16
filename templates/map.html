@@ -1,0 +1,15 @@
+      <div id="evidence-map" hidden>
+        <svg aria-hidden="true"></svg>
+        <div class="nodes">
+          <p class="eyebrow">{{ source_title }}</p>
+          {% for name,links in origins %}
+            <button class="map-node" data-source="{{ name }}" data-links="{{ links|join(' ') }}" aria-pressed="false">{{ name }}</button>
+          {% endfor %}
+        </div>
+        <div class="nodes">
+          <p class="eyebrow">{{ target_title }}</p>
+          {% for finding in topics %}
+            <button class="map-node" data-topic="{{ finding.id }}" aria-pressed="false">{{ finding.title }}</button>
+          {% endfor %}
+        </div>
+      </div>

@@ -34,11 +34,13 @@ class User(UserMixin, db.Model):
         return check_password_hash(self.password_hash, password)
 
 
-BOTNET_VERSION = "static-apk-v8-botnet"
+BOTNET_VERSION = "static-apk-v10-botnet"
 BOTNET_VERSIONS = (
     "static-apk-v5-botnet",
     "static-apk-v6-botnet",
     "static-apk-v7-botnet",
+    "static-apk-v8-botnet",
+    "static-apk-v9-botnet",
     BOTNET_VERSION,
 )
 MALWARE_VERSIONS = ("static-apk-v2-lamda", "static-apk-v3", "static-apk-v4")
@@ -119,6 +121,8 @@ class Scan(db.Model):
             return "This report includes details recovered from the saved manifest. The verdict and its explanation reflect the original scan."
         if self.is_botnet_scan:
             if self.prediction_value is None:
+                if self.features.get("coverage", {}).get("incomplete"):
+                    return "The available evidence covers only part of this package."
                 return "The APK provided no indicators this model can score."
             if self.prediction_value == 1:
                 return "The APK resembles known Android botnets. A static scan cannot confirm an active connection."

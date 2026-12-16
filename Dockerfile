@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends apksigner defau
 WORKDIR /app
 COPY --from=build /wheels /wheels
 RUN python -m pip install --no-index --no-cache-dir /wheels/*.whl && rm -rf /wheels
-COPY app.py apk_evidence.py core.py database.py pdf_generator.py privacy_engine.py ./
+COPY aab_manifest.py packages.py app.py apk_evidence.py code_review.py core.py database.py pdf_generator.py privacy_engine.py ./
 COPY analyzer/ analyzer/
 COPY static/ static/
 COPY templates/ templates/

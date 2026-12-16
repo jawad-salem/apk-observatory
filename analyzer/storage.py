@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic
+from zipfile import ZipFile, ZipInfo
 
 from flask import current_app
 from sqlalchemy.exc import IntegrityError
@@ -38,8 +39,13 @@ LOG.propagate = False
 
 def stage_upload(file, path):
     name = secure_filename(file.filename or "")
-    if not name.lower().endswith(".apk") or len(name) > 255:
-        raise BadRequest("Choose an .apk file with a name under 256 characters.")
+    if (
+        Path(name).suffix.lower() not in {".apk", ".xapk", ".apkm", ".apks", ".aab"}
+        or len(name) > 255
+    ):
+        raise BadRequest(
+            "Choose an APK, APKS, XAPK, APKM or AAB file with a name under 256 characters."
+        )
     digest = hashlib.sha256()
     size = 0
     with path.open("wb") as target:
@@ -54,22 +60,52 @@ def stage_upload(file, path):
     return name, size, digest.hexdigest()
 
 
+def stage_splits(files, path):
+    """Use deterministic member names, order and timestamps for a grouped upload."""
+    if not 2 <= len(files) <= 256:
+        raise BadRequest("Choose the base APK and its matching split APKs.")
+    items = sorted(
+        ((secure_filename(f.filename or ""), f) for f in files), key=lambda pair: pair[0]
+    )
+    if any(Path(name).suffix.lower() != ".apk" for name, _ in items):
+        raise BadRequest("Only APK files can be grouped as splits.")
+    total = 0
+    with ZipFile(path, "w") as archive:
+        for index, (_, file) in enumerate(items):
+            before = total
+            with archive.open(ZipInfo(f"part-{index:03d}.apk"), "w") as member:
+                while data := file.stream.read(1024**2):
+                    total += len(data)
+                    if total > current_app.config["MAX_APK_BYTES"]:
+                        raise RequestEntityTooLarge()
+                    member.write(data)
+            if total == before:
+                raise BadRequest("A selected split APK is empty.")
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return Path(items[0][0]).stem[:225] + "-splits.apks", total, digest
+
+
 def parse(path, model):
     result = path.with_name("report.json")
     try:
         subprocess.run(
             [sys.executable, "-B", str(ROOT / "core.py"), str(path), str(result), "--vocabulary"],
-            input=json.dumps(list(model.sensitive_signatures)).encode("utf-8"),
+            input=json.dumps(model.extractor_spec()).encode("utf-8"),
             check=True,
             timeout=current_app.config["PARSE_TIMEOUT"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ServiceUnavailable("The APK exceeded the analysis time limit.") from exc
+        raise ServiceUnavailable("The package exceeded the analysis time limit.") from exc
     except subprocess.CalledProcessError as exc:
+        if exc.returncode == 2 and result.is_file():
+            raise UnprocessableEntity(
+                json.loads(result.read_text(encoding="utf8"))["error"]
+            ) from exc
         raise UnprocessableEntity(
-            "Could not read this APK. Check that it is a complete Android package."
+            "Could not decode this package. Choose a complete, unencrypted Android archive."
         ) from exc
     return json.loads(result.read_text(encoding="utf-8"))
 
@@ -80,7 +116,10 @@ def analyze(path, identity, size, progress):
     existing = Scan.query.filter_by(**identity).first()
     if existing:
         return existing.id, True
-    cached = Scan.query.filter_by(**match).first()
+    # Identical split archives can arrive under different format labels.
+    # Keep the recorded container and decoded XML consistent with the upload.
+    suffix = Path(identity["filename"]).suffix.lower()
+    cached = Scan.query.filter_by(**match).filter(Scan.filename.iendswith(suffix)).first()
     if cached:
         features, manifest = cached.features, cached.manifest
     else:
@@ -88,13 +127,14 @@ def analyze(path, identity, size, progress):
         progress("Reading package and bytecode")
         payload = parse(path, model)
         features, manifest = payload["features"], payload["manifest"]
-        progress("Verifying signature")
-        status, signers = verify_signing(path)
-        features["certificate"]["verification"] = status
-        if signers:
-            features["certificate"]["verified_signers"] = signers
+        if features.get("package_format", "APK") == "APK":
+            progress("Verifying signature")
+            status, signers = verify_signing(path)
+            features["certificate"]["verification"] = status
+            if signers:
+                features["certificate"]["verified_signers"] = signers
         progress("Checking botnet patterns")
-        features["botnet_assessment"] = model.assess(payload["inputs"])
+        features["botnet_assessment"] = model.review(payload)
     scan = Scan(
         **identity,
         file_size=size,
@@ -157,8 +197,13 @@ class ScanQueue:
         tmp = None
         try:
             tmp = TemporaryDirectory(dir=app.config["WORK_DIR"])
-            path = Path(tmp.name) / "input.apk"
-            name, size, digest = stage_upload(file, path)
+            if isinstance(file, list):
+                path = Path(tmp.name) / "input.apks"
+                name, size, digest = stage_splits(file, path)
+            else:
+                path = Path(tmp.name) / "input"
+                name, size, digest = stage_upload(file, path)
+                path = path.rename(path.with_suffix(Path(name).suffix.lower()))
             identity = {
                 "user_id": owner,
                 "filename": name,

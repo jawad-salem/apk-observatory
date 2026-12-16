@@ -5,9 +5,11 @@ from struct import pack
 from zipfile import ZipFile
 
 
-def sample_apk():
+def sample_apk(split=None, package_name="org.example.fixture"):
     """Encode <manifest package="org.example.fixture"><application/></manifest> as AXML."""
-    names = ["manifest", "package", "org.example.fixture", "application"]
+    names = ["manifest", "package", package_name, "application"]
+    if split:
+        names.extend(["split", split])
     offsets = []
     pool = bytearray()
     for name in names:
@@ -21,14 +23,26 @@ def sample_apk():
 
     def element(index, attribute=b""):
         header = pack("<HHIII", 0x102, 16, 36 + len(attribute), 1, absent)
-        return header + pack("<II6H", absent, index, 20, 20, bool(attribute), 0, 0, 0) + attribute
+        return (
+            header + pack("<II6H", absent, index, 20, 20, len(attribute) // 20, 0, 0, 0) + attribute
+        )
 
     def close(index):
         return pack("<HH5I", 0x103, 16, 24, 1, absent, absent, index)
 
     package = pack("<IIIHBBI", absent, 1, 2, 8, 0, 3, 2)
+    if split:
+        package += pack("<IIIHBBI", absent, 4, 5, 8, 0, 3, 5)
     body = strings + element(0, package) + element(3) + close(3) + close(0)
     output = BytesIO()
     with ZipFile(output, "w") as archive:
         archive.writestr("AndroidManifest.xml", pack("<HHI", 3, 8, len(body) + 8) + body)
+    return output.getvalue()
+
+
+def archive(entries):
+    output = BytesIO()
+    with ZipFile(output, "w") as z:
+        for name, raw in entries.items():
+            z.writestr(name, raw)
     return output.getvalue()

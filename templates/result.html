@@ -12,7 +12,7 @@
   </div>
   {% if scan.note %}<p class="muted small">{{ scan.note }}</p>{% endif %}
   <nav class="tabs" aria-label="Analysis views">
-    {% for route,label in [('analysis','Overview'),('privacy_score','Privacy'),('manifest','Manifest')] %}
+    {% for route,label in [('analysis','Overview'),('privacy_score','Privacy'),('explore','Explore'),('manifest','Manifest')] %}
       <a href="{{ url_for('workspace.'+route,id=scan.id) }}"
          {% if request.endpoint=='workspace.'+route %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}

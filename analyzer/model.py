@@ -166,12 +166,60 @@ class BotnetModel:
             for _, name, kind in sorted(supporting, key=lambda item: -abs(item[0]))[:3]
         ]
 
+    def extractor_spec(self):
+        """The worker needs exact overloads and method-level indicators separately."""
+        return {
+            "signatures": self.sensitive_signatures,
+            "methods": [
+                api_name(t.split("_", 1)[1])
+                for t in self.names
+                if t.startswith("SuspiciousApiList_")
+            ],
+        }
+
+    def review(self, payload):
+        """Report provenance independently of the historical forest's decision."""
+        assessment = self.assess(payload["inputs"])
+        evidence = payload["features"]
+        by_api = evidence.get("indicator_callers", {})
+        references = assessment["api_references"]
+        kinds = set()
+        for api in references:
+            callers = by_api.get(api) or [{"kind": "unknown"}]
+            kinds.update(row["kind"] for row in callers)
+        for reason in assessment["reasons"]:
+            if reason["category"] == "API calls":
+                reason["origins"] = sorted(
+                    {row["origin"] for row in by_api.get(reason["name"], [])}
+                )
+        scope = "none"
+        note = ""
+        if payload["inputs"].get("incomplete"):
+            scope = "partial"
+            note = "Package coverage is incomplete. The classifier withheld its verdict."
+        elif not assessment["matched"]:
+            scope = "unscored"
+            note = "The model found no usable indicators in this package."
+        elif kinds == {"sdk"}:
+            scope = "library"
+            note = "All matched API calls appear in recognized libraries. The classifier also considers the manifest. Check the library context before acting on this result."
+        elif "unknown" in kinds:
+            scope = "uncertain"
+            note = "Some matched API callers could not be attributed to the app or a known library."
+        elif kinds:
+            scope = "mixed" if "sdk" in kinds else "app"
+        else:
+            scope = "manifest"
+            note = "Only manifest indicators matched the model."
+        assessment.update(caller_scope=scope, context=note)
+        return assessment
+
     def assess(self, features):
         found = matched_tokens(features, self.names, self.sensitive_signatures)
         present = set(found)
         value = None
         reasons = []
-        if found:
+        if found and not features.get("incomplete"):
             row = [name in present for name in self.names]
             score = self.score(row)
             value = int(score >= self.threshold)

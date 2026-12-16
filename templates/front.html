@@ -4,12 +4,12 @@
 {% block content %}
   {% if base %}
     <p class="eyebrow">Compare scans</p>
-    <h1>Choose a second APK</h1>
+    <h1>Choose a second package</h1>
     <div class="panel-head panel"><span>Comparing against <b>{{ base.filename }}</b></span>
       <a href="{{ url_for('workspace.index') }}">Cancel</a></div>
   {% else %}
     <div class="intro">
-      <div><p class="eyebrow">Android security</p><h1>Scan an APK</h1>
+      <div><p class="eyebrow">Android security</p><h1>Scan an Android app</h1>
         <p class="muted">Check for botnet patterns without installing the app.</p></div>
     </div>
     <form class="intake panel" data-limit="{{ config.MAX_APK_BYTES }}" action="{{ url_for('workspace.upload') }}" method="post" enctype="multipart/form-data" id="upload">
@@ -18,13 +18,14 @@
       <div class="drop" id="drop">
         {% include "orbit.html" %}
         <div class="picker">
-          <label for="apk" id="prompt">Drop APK files here</label>
-          <p class="muted small" id="file-help">Up to {{ config.MAX_APK_BYTES // 1048576 }} MiB each · Local analysis</p>
-          <input id="apk" name="apk" type="file" accept=".apk" required aria-describedby="file-help">
+          <label for="apk" id="prompt">Drop Android packages here</label>
+          <p class="muted small" id="file-help">APK, APKS, XAPK, APKM or AAB · Up to {{ config.MAX_APK_BYTES // 1048576 }} MiB each · Local analysis</p>
+          <input id="apk" name="apk" type="file" accept=".apk,.apks,.xapk,.apkm,.aab" multiple required aria-describedby="file-help">
           <div class="actions"><button type="button" id="browse" hidden>Choose files</button>
-            <button class="primary" id="submit">Analyze APK</button></div>
+            <button class="primary" id="submit">Analyze package</button></div>
         </div>
       </div>
+      <label id="split-choice"><input type="checkbox" name="group" value="splits" id="split-mode"> Combine these APKs as one split app <span class="small muted">({{ config.MAX_APK_BYTES // 1048576 }} MiB total)</span></label>
       <ol id="queue" hidden></ol><div role="status" id="progress"></div>
     </form>
   {% endif %}
@@ -45,7 +46,7 @@
       <ul class="scan-list">
         {% for item in scans.items %}
           <li>
-            <div class="file"><span class="file-icon" aria-hidden="true">APK</span><div>
+            <div class="file"><span class="file-icon" aria-hidden="true">{{ item.filename.rsplit(".",1)[-1]|upper|truncate(5,true,"") }}</span><div>
               <a href="{{ url_for('workspace.analysis',id=item.id) }}">{{ item.filename }}</a>
               <time class="muted small" datetime="{{ item.created_at.isoformat() }}Z">{{ item.created_at.strftime("%d %b %Y · %H:%M UTC") }}</time>
             </div></div>
@@ -53,7 +54,7 @@
             <a class="compare" href="{{ url_for('workspace.compare',base=base.id,target=item.id) if base else url_for('workspace.index',base=item.id) }}">{{ 'Compare now' if base else 'Compare' }} <span aria-hidden="true">→</span></a>
           </li>
         {% else %}
-          <li class="empty">{{ 'No scans match this search.' if term else 'Scan another APK to compare releases.' if base else 'Your saved reports will appear here.' }}</li>
+          <li class="empty">{{ 'No scans match this search.' if term else 'Scan another package to compare releases.' if base else 'Your saved reports will appear here.' }}</li>
         {% endfor %}
       </ul>
     </div>
